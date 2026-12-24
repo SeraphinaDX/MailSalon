@@ -135,3 +135,20 @@ func TestPreviewTextIsSelectableWithFormattedViewAvailable(t *testing.T) {
 		t.Fatal("selectable content leaked between messages")
 	}
 }
+
+func TestTextAfterLongLinkUsesFullWidth(t *testing.T) {
+	app := test.NewApp()
+	defer app.Quit()
+	link := "https://example.com/" + strings.Repeat("a", 40)
+	body := widget.NewRichText(messageBodySegments(&mimeutil.ParsedMessage{
+		Body: "Confirm: " + link + " To improve your account security, we have enabled alerts.",
+	})...)
+	body.Wrapping = fyne.TextWrapWord
+	for _, width := range []float32{200, 300, 450, 600} {
+		body.Resize(fyne.NewSize(width, 400))
+		body.Refresh()
+		if height := body.MinSize().Height; height > 250 {
+			t.Errorf("width %v: text stacked, height %v", width, height)
+		}
+	}
+}

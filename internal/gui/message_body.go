@@ -3,11 +3,13 @@
 package gui
 
 import (
+	"image/color"
 	"regexp"
 	"strings"
 	"unicode/utf8"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/widget"
 	"github.com/SeraphinaDX/MailSalonGUI/internal/mimeutil"
 )
@@ -46,7 +48,12 @@ func messageBodySegments(p *mimeutil.ParsedMessage) []widget.RichTextSegment {
 			if strings.TrimSpace(label) == span.Link && utf8.RuneCountInString(label) > 70 {
 				label = string([]rune(label)[:60]) + "…"
 			}
+			// Fyne (v2.7.0) wraps text after an inline link into the space left
+			// on the link's line, which can be one letter wide. Give each link
+			// its own line so the text after it gets the full width.
+			segments = appendBreak(segments)
 			segments = append(segments, &widget.HyperlinkSegment{Text: label, URL: destination})
+			segments = appendBreak(segments)
 			continue
 		}
 		style := widget.RichTextStyleInline
@@ -61,6 +68,22 @@ func messageBodySegments(p *mimeutil.ParsedMessage) []widget.RichTextSegment {
 		segments = append(segments, &widget.TextSegment{Text: span.Text, Style: style})
 	}
 	return segments
+}
+
+// lineBreak ends the current RichText row without adding any text.
+type lineBreak struct{ widget.SeparatorSegment }
+
+func (*lineBreak) Visual() fyne.CanvasObject { return canvas.NewRectangle(color.Transparent) }
+func (*lineBreak) Update(fyne.CanvasObject)  {}
+
+func appendBreak(segments []widget.RichTextSegment) []widget.RichTextSegment {
+	if len(segments) == 0 {
+		return segments
+	}
+	if _, ok := segments[len(segments)-1].(*lineBreak); ok {
+		return segments
+	}
+	return append(segments, &lineBreak{})
 }
 
 func plainBodySpans(body string) []mimeutil.BodySpan {
