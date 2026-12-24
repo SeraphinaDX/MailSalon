@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/widget"
 	"github.com/SeraphinaDX/MailSalonGUI/internal/mimeutil"
@@ -150,5 +151,42 @@ func TestTextAfterLongLinkUsesFullWidth(t *testing.T) {
 		if height := body.MinSize().Height; height > 250 {
 			t.Errorf("width %v: text stacked, height %v", width, height)
 		}
+	}
+}
+
+func TestLinksDoNotOverlapText(t *testing.T) {
+	app := test.NewApp()
+	defer app.Quit()
+	link := "https://www.facebook.com/profile.php?id=100000000000000"
+	body := widget.NewRichText(messageBodySegments(&mimeutil.ParsedMessage{
+		Body: "Let us know.\n" + link + " |\nName | | " + link + "\nAlert\nConfirm: " + link + " To improve your security.\nSent to " + link + ".",
+	})...)
+	body.Wrapping = fyne.TextWrapWord
+	w := test.NewWindow(body)
+	defer w.Close()
+	w.Resize(fyne.NewSize(600, 500))
+	body.Refresh()
+
+	bottom := float32(0) // lowest point of the rows above
+	top, rowBottom := float32(-1), float32(0)
+	for _, o := range test.WidgetRenderer(body).Objects() {
+		text := ""
+		switch v := o.(type) {
+		case *canvas.Text:
+			text = v.Text
+		case *fyne.Container:
+			text = "link"
+		}
+		if text == "" {
+			continue
+		}
+		y := o.Position().Y
+		if y > top+8 { // a new row (allow baseline alignment within one)
+			bottom, top = rowBottom, y
+		}
+		if y < bottom-8 {
+			t.Errorf("%q at y=%v overlaps the row ending at y=%v", text, y, bottom)
+		}
+		rowBottom = fyne.Max(rowBottom, y+fyne.MeasureText("Ag", 14, fyne.TextStyle{}).Height)
 	}
 }

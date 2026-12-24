@@ -3,13 +3,11 @@
 package gui
 
 import (
-	"image/color"
 	"regexp"
 	"strings"
 	"unicode/utf8"
 
 	"fyne.io/fyne/v2"
-	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/widget"
 	"github.com/SeraphinaDX/MailSalonGUI/internal/mimeutil"
 )
@@ -51,7 +49,9 @@ func messageBodySegments(p *mimeutil.ParsedMessage) []widget.RichTextSegment {
 			// Fyne (v2.7.0) wraps text after an inline link into the space left
 			// on the link's line, which can be one letter wide. Give each link
 			// its own line so the text after it gets the full width.
-			segments = appendBreak(segments)
+			if !endsLine(segments) {
+				segments = appendBreak(segments)
+			}
 			segments = append(segments, &widget.HyperlinkSegment{Text: label, URL: destination})
 			segments = appendBreak(segments)
 			continue
@@ -70,20 +70,28 @@ func messageBodySegments(p *mimeutil.ParsedMessage) []widget.RichTextSegment {
 	return segments
 }
 
-// lineBreak ends the current RichText row without adding any text.
-type lineBreak struct{ widget.SeparatorSegment }
-
-func (*lineBreak) Visual() fyne.CanvasObject { return canvas.NewRectangle(color.Transparent) }
-func (*lineBreak) Update(fyne.CanvasObject)  {}
+// lineBreakStyle marks an empty, non-inline TextSegment that ends the current
+// RichText row. It must be text: a zero-height object makes Fyne (v2.7.0) draw
+// the next row on top of this one.
+var lineBreakStyle = widget.RichTextStyle{SizeName: widget.RichTextStyleInline.SizeName, ColorName: widget.RichTextStyleInline.ColorName}
 
 func appendBreak(segments []widget.RichTextSegment) []widget.RichTextSegment {
 	if len(segments) == 0 {
 		return segments
 	}
-	if _, ok := segments[len(segments)-1].(*lineBreak); ok {
+	if last, ok := segments[len(segments)-1].(*widget.TextSegment); ok && last.Text == "" && !last.Inline() {
 		return segments
 	}
-	return append(segments, &lineBreak{})
+	return append(segments, &widget.TextSegment{Style: lineBreakStyle})
+}
+
+// endsLine reports whether the text so far already finishes with a newline.
+func endsLine(segments []widget.RichTextSegment) bool {
+	if len(segments) == 0 {
+		return false
+	}
+	text, ok := segments[len(segments)-1].(*widget.TextSegment)
+	return ok && strings.HasSuffix(text.Text, "\n")
 }
 
 func plainBodySpans(body string) []mimeutil.BodySpan {
