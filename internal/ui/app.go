@@ -1616,6 +1616,9 @@ func (a *App) populatePreview() {
 	}
 	fmt.Fprintf(&b, "Date: %s\n", mailtime.DisplayHeaderDate(a.parsed.Date, a.cfg.MailLocation()))
 	fmt.Fprintf(&b, "Subject: %s\n", emptySubject(a.parsed.Subject))
+	for _, warning := range a.parsed.Warnings {
+		fmt.Fprintf(&b, "Warning: %s\n", warning)
+	}
 	if security := strings.TrimSpace(a.security.Summary()); security != "" {
 		fmt.Fprintf(&b, "%s\n", security)
 	}

@@ -456,7 +456,11 @@ func (a *App) loadMessage(id int, autoRead bool) {
 			}
 			a.parsed = p
 			a.headers.SetText(fmt.Sprintf("%s\nFrom: %s\nTo: %s\nCc: %s\nDate: %s", p.Subject, p.From, p.To, p.Cc, mailtime.DisplayHeaderDate(p.Date, a.cfg.MailLocation())))
-			a.security.SetText(info.Summary())
+			summary := info.Summary()
+			for _, warning := range p.Warnings {
+				summary = strings.TrimSpace(summary + "\nWarning: " + warning)
+			}
+			a.security.SetText(summary)
 			a.body.Segments = messageBodySegments(p)
 			a.body.Refresh()
 			a.bodyText.SetText(p.DisplayText())

@@ -43,6 +43,7 @@ type ParsedMessage struct {
 	HTMLPreview    []BodySpan
 	CalendarEvents []pim.CalendarEvent
 	CalendarErrors []string
+	Warnings       []string // Damage that was worked around while parsing.
 	Attachments    []Attachment
 }
 
@@ -364,12 +365,15 @@ func parseEntity(h textproto.MIMEHeader, body io.Reader, p *ParsedMessage, depth
 		mr := multipart.NewReader(body, boundary)
 		var parts []mimeBody
 		for {
-			part, err := mr.NextPart()
+			// Raw parts leave transfer decoding to us, so damaged
+			// quoted-printable can still be shown.
+			part, err := mr.NextRawPart()
 			if err == io.EOF {
 				break
 			}
 			if err != nil {
-				return mimeBody{}, err
+				p.warn("the message is incomplete or malformed; some parts may be missing")
+				break
 			}
 			content, err := parseEntity(part.Header, part, p, depth+1, budget)
 			if err != nil {
@@ -413,9 +417,20 @@ func parseEntity(h textproto.MIMEHeader, body io.Reader, p *ParsedMessage, depth
 		return combined, nil
 	}
 
-	decoded, err := io.ReadAll(io.LimitReader(decodeTransfer(h.Get("Content-Transfer-Encoding"), body), maxPartSize+1))
+	// Keep whatever can be read: a damaged part must not hide the message.
+	raw, err := io.ReadAll(io.LimitReader(body, MaxMessageSize+1))
 	if err != nil {
-		return mimeBody{}, err
+		p.warn("part of the message is cut off")
+	}
+	encoding := h.Get("Content-Transfer-Encoding")
+	decoded, err := io.ReadAll(io.LimitReader(decodeTransfer(encoding, bytes.NewReader(raw)), maxPartSize+1))
+	if err != nil {
+		p.warn("part of the message could not be fully decoded")
+		// Quoted-printable is mostly readable as is, and so is mislabelled
+		// text. Otherwise keep the bytes decoded before the error.
+		if len(decoded) == 0 || strings.EqualFold(strings.TrimSpace(encoding), "quoted-printable") || !startsAsBase64(raw) {
+			decoded = raw
+		}
 	}
 	if len(decoded) > maxPartSize {
 		return mimeBody{}, fmt.Errorf("MIME part exceeds %d bytes", maxPartSize)
@@ -430,6 +445,14 @@ func parseEntity(h textproto.MIMEHeader, body io.Reader, p *ParsedMessage, depth
 		filename = params["name"]
 	}
 	filename = decodeHeader(filename)
+	if strings.EqualFold(ctype, "message/rfc822") {
+		if filename == "" {
+			filename = "forwarded-message.eml"
+		}
+		// message/rfc822 may not be base64 encoded, which is what forwarding
+		// an attachment does, so keep it as a generic file.
+		ctype = "application/octet-stream"
+	}
 	calendar := strings.EqualFold(ctype, "text/calendar") || strings.EqualFold(ctype, "application/ics") || strings.EqualFold(ctype, "application/icalendar") || strings.EqualFold(filepath.Ext(filename), ".ics")
 	if calendar || strings.EqualFold(disp, "attachment") || filename != "" {
 		if calendar && filename == "" {
@@ -483,6 +506,23 @@ func parseEntity(h textproto.MIMEHeader, body io.Reader, p *ParsedMessage, depth
 		return mimeBody{text: readable, spans: []BodySpan{{Text: readable}}, plain: true}, nil
 	}
 	return mimeBody{}, nil
+}
+
+func (p *ParsedMessage) warn(message string) {
+	for _, existing := range p.Warnings {
+		if existing == message {
+			return
+		}
+	}
+	p.Warnings = append(p.Warnings, message)
+}
+
+// startsAsBase64 tells truncated or trailed base64 from plain text that was
+// only labelled as base64.
+func startsAsBase64(raw []byte) bool {
+	line, _, _ := bytes.Cut(bytes.TrimSpace(raw), []byte("\n"))
+	_, err := base64.StdEncoding.DecodeString(string(bytes.TrimSpace(line)))
+	return err == nil
 }
 
 func decodeTransfer(enc string, r io.Reader) io.Reader {
